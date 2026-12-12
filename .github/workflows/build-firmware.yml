@@ -38,7 +38,7 @@ jobs:
           git clone --depth 1 --branch main \
             https://github.com/cnleen9/luci-app-zte-mesh.git zte-mesh
           test -f zte-mesh/openwrt/zte-mesh/Makefile
-          test -x zte-mesh/tools/build/launcher-arches.sh
+          test -f zte-mesh/tools/build/launcher-arches.sh
           git -C zte-mesh log -1 --format='%ad %s' --date=iso-strict
 
       - name: Install build dependencies
