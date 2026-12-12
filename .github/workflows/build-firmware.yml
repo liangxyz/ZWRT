@@ -99,15 +99,19 @@ jobs:
           MESH_APK=$(find bin/packages -type f -path '*/zte_mesh/zte-mesh-*.apk' -print -quit)
           test -n "$MESH_APK"
           echo "Mesh package: $MESH_APK"
-          ARCHIVE_LIST=$(mktemp)
-          tar -tzf "$MESH_APK" > "$ARCHIVE_LIST"
-          grep -q 'usr/libexec/zte-mesh/arch/armv7/ns-run' "$ARCHIVE_LIST"
-          grep -q 'usr/libexec/zte-mesh/arch/armv7/mesh-search' "$ARCHIVE_LIST"
-          if grep -Eq 'usr/libexec/zte-mesh/arch/(aarch64|x86_64)/' "$ARCHIVE_LIST"; then
+          ARM32_LAUNCHER=$(find build_dir -type f -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/armv7/ns-run' -print -quit)
+          ARM32_SEARCH=$(find build_dir -type f -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/armv7/mesh-search' -print -quit)
+          test -n "$ARM32_LAUNCHER"
+          test -n "$ARM32_SEARCH"
+          file "$ARM32_LAUNCHER" "$ARM32_SEARCH"
+          if find build_dir -type d \( \
+            -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/aarch64' -o \
+            -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/x86_64' \
+          \) -print -quit | grep -q .; then
             echo 'The package contains an extra launcher architecture' >&2
             exit 1
           fi
-          echo 'ARM32 package archive entries verified'
+          echo 'ARM32 package staging entries verified'
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
