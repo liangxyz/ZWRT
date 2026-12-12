@@ -19,8 +19,8 @@ jobs:
           - star_sg350h
     env:
       DEVICE: ${{ matrix.device }}
-      ZTE_MESH_ARCHES: armv7
-      ZTE_MESH_REQUIRE_ARCHES: armv7
+      ZTE_MESH_ARCHES: 'aarch64 armv7'
+      ZTE_MESH_REQUIRE_ARCHES: 'aarch64 armv7'
       ZTE_MESH_CC_ARMV7: arm-linux-gnueabihf-gcc
       ZTE_MESH_LAUNCHER_BUILD: ${{ github.workspace }}/zte-mesh/tools/build/launcher-arches.sh
     steps:
@@ -34,12 +34,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Checkout ZTE Mesh package source
-        run: |
-          git clone --depth 1 --branch main \
-            https://github.com/cnleen9/luci-app-zte-mesh.git zte-mesh
-          test -f zte-mesh/openwrt/zte-mesh/Makefile
-          test -f zte-mesh/tools/build/launcher-arches.sh
-          git -C zte-mesh log -1 --format='%ad %s' --date=iso-strict
+        uses: actions/checkout@v4
+        with:
+          repository: cnleen9/luci-app-zte-mesh
+          ref: ebadf7f18dd547522ea7a3e53010f261a8730e26
+          path: zte-mesh
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -74,15 +74,20 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
-          CONFIG_PACKAGE_zte-mesh=y
-          CONFIG_PACKAGE_luci-app-zte-mesh=y
-          CONFIG_PACKAGE_luci-i18n-zte-mesh-zh-cn=y
+          CONFIG_PACKAGE_kmod-veth=y
+          CONFIG_PACKAGE_kmod-sched-core=y
+          CONFIG_PACKAGE_zte-mesh=m
+          CONFIG_PACKAGE_luci-app-zte-mesh=m
+          CONFIG_PACKAGE_luci-i18n-zte-mesh-zh-cn=m
           EOF
           make defconfig
-          grep -E '^CONFIG_(TARGET_zte_zx279133_DEVICE_|PACKAGE_(luci-app-zte-iptv|luci-i18n-zte-iptv-zh-cn|zte-mesh|luci-app-zte-mesh|luci-i18n-zte-mesh-zh-cn|zte-iptv-|kmod-veth|kmod-sched-core)=)' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_' .config
-          grep -q '^CONFIG_PACKAGE_zte-mesh=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-zte-mesh=y$' .config
+          grep -Fx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
+          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn ip-full kmod-veth kmod-sched-core; do
+            grep -Fx "CONFIG_PACKAGE_${pkg}=y" .config
+          done
+          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+            grep -Fx "CONFIG_PACKAGE_${pkg}=m" .config
+          done
 
       - name: Download sources
         run: make download -j8
@@ -90,28 +95,34 @@ jobs:
       - name: Build firmware and package files
         run: make -j"$(nproc)" || make -j1 V=s
 
-      - name: Verify ARM32 Mesh package and firmware outputs
+      - name: Verify ARM32 support in the built firmware
         run: |
-          TARGET_DIR=bin/targets/zte/zx279133
-          test -d "$TARGET_DIR"
-          find "$TARGET_DIR" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) -print
-          test -n "$(find "$TARGET_DIR" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) -print -quit)"
-          MESH_APK=$(find bin/packages -type f -path '*/zte_mesh/zte-mesh-*.apk' -print -quit)
-          test -n "$MESH_APK"
-          echo "Mesh package: $MESH_APK"
-          ARM32_LAUNCHER=$(find build_dir -type f -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/armv7/ns-run' -print -quit)
-          ARM32_SEARCH=$(find build_dir -type f -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/armv7/mesh-search' -print -quit)
-          test -n "$ARM32_LAUNCHER"
-          test -n "$ARM32_SEARCH"
-          file "$ARM32_LAUNCHER" "$ARM32_SEARCH"
-          if find build_dir -type d \( \
-            -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/aarch64' -o \
-            -path '*/ipkg-all/*/usr/libexec/zte-mesh/arch/x86_64' \
-          \) -print -quit | grep -q .; then
-            echo 'The package contains an extra launcher architecture' >&2
-            exit 1
-          fi
-          echo 'ARM32 package staging entries verified'
+          kernel_config=(build_dir/target-*/linux-*/linux-[0-9]*/.config)
+          for option in ARM64 COMPAT COMPAT_BINFMT_ELF SYSVIPC IPC_NS NET_NS; do
+            grep -Fx "CONFIG_${option}=y" "${kernel_config[0]}"
+          done
+          images=(bin/targets/zte/zx279133/*"${DEVICE}"-squashfs-sysupgrade.bin)
+          test -s "${images[0]}"
+
+      - name: Collect and verify Mesh packages
+        if: matrix.device == 'zte_zxslc-sr1010'
+        run: |
+          mkdir mesh-apks
+          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+            archive=$(find bin -type f -name "${pkg}-[0-9]*.apk" -print -quit)
+            test -s "$archive" || { echo "Missing $pkg APK" >&2; exit 1; }
+            cp -v "$archive" mesh-apks/
+          done
+          root=$(mktemp -d)
+          staging_dir/host/bin/apk --allow-untrusted extract --destination "$root" mesh-apks/zte-mesh-[0-9]*.apk
+          arch_dir="$root/usr/libexec/zte-mesh/arch"
+          for launcher in ns-run mesh-search; do
+            file "$arch_dir/aarch64/$launcher" | grep -E 'ELF 64-bit.*aarch64'
+            file "$arch_dir/armv7/$launcher" | grep -E 'ELF 32-bit.*ARM'
+          done
+          file "$root/usr/lib/zte-mesh/root/bin/multiapd" | grep -E 'ELF 32-bit.*ARM'
+          test ! -e "$arch_dir/x86_64"
+          du -h mesh-apks/*
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
@@ -127,7 +138,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zwrt-mesh-packages
-          path: bin/packages/**/zte_mesh/*.apk
+          path: mesh-apks/*.apk
           if-no-files-found: error
 
   release:
@@ -165,17 +176,17 @@ jobs:
           - STAR SG350H: star_sg350h
 
           ## Built packages
-          - luci-app-zte-iptv with its runtime dependencies
-          - luci-app-zte-mesh and zte-mesh
-          - zte-mesh contains the ARMv7 launcher only, which keeps the package smaller
+          - IPTV is built into both firmware images.
+          - Mesh is optional. Install the zte-mesh, luci-app-zte-mesh and Chinese translation APKs together.
+          - The kernel runs the ARM32 Mesh daemon natively. Launchers are included for AArch64 and ARMv7.
 
           ## Sources
           - ZWRT branch: next
-          - Mesh source: https://github.com/cnleen9/luci-app-zte-mesh/tree/main
+          - Mesh source: https://github.com/cnleen9/luci-app-zte-mesh/tree/ebadf7f18dd547522ea7a3e53010f261a8730e26
           - Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
           gh release create "$TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \
-            --target next \
+            --target "$GITHUB_SHA" \
             --title "ZWRT Next ${DAY} · SR1010 / SG350H · IPTV / Mesh" \
             --notes-file release-notes.md
