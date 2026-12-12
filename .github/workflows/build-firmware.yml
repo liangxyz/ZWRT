@@ -76,17 +76,15 @@ jobs:
           CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
           CONFIG_PACKAGE_kmod-veth=y
           CONFIG_PACKAGE_kmod-sched-core=y
-          CONFIG_PACKAGE_zte-mesh=m
-          CONFIG_PACKAGE_luci-app-zte-mesh=m
-          CONFIG_PACKAGE_luci-i18n-zte-mesh-zh-cn=m
+          CONFIG_PACKAGE_zte-mesh=y
+          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_luci-i18n-zte-mesh-zh-cn=y
           EOF
           make defconfig
           grep -Fx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
-          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn ip-full kmod-veth kmod-sched-core; do
+          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn ip-full kmod-veth kmod-sched-core \
+                     zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
             grep -Fx "CONFIG_PACKAGE_${pkg}=y" .config
-          done
-          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
-            grep -Fx "CONFIG_PACKAGE_${pkg}=m" .config
           done
 
       - name: Download sources
@@ -95,7 +93,7 @@ jobs:
       - name: Build firmware and package files
         run: make -j"$(nproc)" || make -j1 V=s
 
-      - name: Verify ARM32 support in the built firmware
+      - name: Verify ARM32 support and built-in Mesh packages
         run: |
           kernel_config=(build_dir/target-*/linux-*/linux-[0-9]*/.config)
           for option in ARM64 COMPAT COMPAT_BINFMT_ELF SYSVIPC IPC_NS NET_NS; do
@@ -103,6 +101,9 @@ jobs:
           done
           images=(bin/targets/zte/zx279133/*"${DEVICE}"-squashfs-sysupgrade.bin)
           test -s "${images[0]}"
+          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+            grep -E "^${pkg}[[:space:]]" bin/targets/zte/zx279133/*.manifest
+          done
 
       - name: Collect and verify Mesh packages
         if: matrix.device == 'zte_zxslc-sr1010'
@@ -176,8 +177,8 @@ jobs:
           - STAR SG350H: star_sg350h
 
           ## Built packages
-          - IPTV is built into both firmware images.
-          - Mesh is optional. Install the zte-mesh, luci-app-zte-mesh and Chinese translation APKs together.
+          - Both firmware images include IPTV, ZTE Mesh, the Mesh LuCI app and its Chinese translation.
+          - The attached Mesh APKs are also available separately. No extra installation is needed on these images.
           - The kernel runs the ARM32 Mesh daemon natively. Launchers are included for AArch64 and ARMv7.
 
           ## Sources
