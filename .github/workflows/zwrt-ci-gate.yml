@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - next
+      - master
     paths:
       - 'target/linux/zte/**'
       - 'target/linux/generic/**'
@@ -17,6 +18,7 @@ on:
   pull_request:
     branches:
       - next
+      - master
   workflow_dispatch:
 
 permissions:
