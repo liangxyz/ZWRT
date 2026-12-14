@@ -19,10 +19,7 @@ jobs:
           - star_sg350h
     env:
       DEVICE: ${{ matrix.device }}
-      ZTE_MESH_ARCHES: 'aarch64 armv7'
-      ZTE_MESH_REQUIRE_ARCHES: 'aarch64 armv7'
-      ZTE_MESH_CC_ARMV7: arm-linux-gnueabihf-gcc
-      ZTE_MESH_LAUNCHER_BUILD: ${{ github.workspace }}/zte-mesh/tools/build/launcher-arches.sh
+      MESH_PACKAGES: zte-meshd luci-app-zte-mesh
     steps:
       - name: Free disk space
         run: |
@@ -32,14 +29,19 @@ jobs:
 
       - name: Checkout ZWRT
         uses: actions/checkout@v4
-
-      - name: Checkout ZTE Mesh package source
-        uses: actions/checkout@v4
         with:
-          repository: cnleen9/luci-app-zte-mesh
-          ref: ebadf7f18dd547522ea7a3e53010f261a8730e26
-          path: zte-mesh
           persist-credentials: false
+
+      - name: Prepare native ZWRT Mesh packages
+        run: |
+          # Older fork revisions predate the native Mesh packages. Import the pair together.
+          if [[ ! -f package/zte/zte-meshd/Makefile || ! -f package/zte/luci-app-zte-mesh/Makefile ]]; then
+            git fetch --quiet --no-tags --depth=1 https://github.com/fxfall/ZWRT.git next
+            git restore --source=FETCH_HEAD --worktree -- package/zte/zte-meshd package/zte/luci-app-zte-mesh
+          fi
+          for pkg in $MESH_PACKAGES; do
+            test -f "package/zte/$pkg/Makefile"
+          done
 
       - name: Install build dependencies
         run: |
@@ -47,23 +49,17 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext \
-            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross git gnutls-dev \
-            gperf haveged help2man intltool libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            git gnutls-dev gperf haveged help2man intltool libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
             libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
             libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
             p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
             python3-pyelftools python3-setuptools qemu-utils re2c rsync scons squashfs-tools \
             subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd file
 
-      - name: Link feeds and install packages
+      - name: Update and install ZWRT feeds
         run: |
-          grep -vE '^[[:space:]]*src-(git|link|cdns|hg|svn|bzr)[[:space:]]+zte_mesh([[:space:]]|$)' \
-            feeds.conf.default > feeds.conf
-          printf 'src-link zte_mesh %s\n' "$GITHUB_WORKSPACE/zte-mesh/openwrt" >> feeds.conf
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          test -f package/feeds/zte_mesh/zte-mesh/Makefile
-          test -f package/feeds/zte_mesh/luci-app-zte-mesh/Makefile
 
       - name: Configure target and packages
         run: |
@@ -74,16 +70,12 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
-          CONFIG_PACKAGE_kmod-veth=y
-          CONFIG_PACKAGE_kmod-sched-core=y
-          CONFIG_PACKAGE_zte-mesh=y
+          CONFIG_PACKAGE_zte-meshd=y
           CONFIG_PACKAGE_luci-app-zte-mesh=y
-          CONFIG_PACKAGE_luci-i18n-zte-mesh-zh-cn=y
           EOF
           make defconfig
           grep -Fx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
-          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn ip-full kmod-veth kmod-sched-core \
-                     zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES; do
             grep -Fx "CONFIG_PACKAGE_${pkg}=y" .config
           done
 
@@ -93,37 +85,27 @@ jobs:
       - name: Build firmware and package files
         run: make -j"$(nproc)" || make -j1 V=s
 
-      - name: Verify ARM32 support and built-in Mesh packages
+      - name: Verify ARM32 compatibility and built-in packages
         run: |
           kernel_config=(build_dir/target-*/linux-*/linux-[0-9]*/.config)
-          for option in ARM64 COMPAT COMPAT_BINFMT_ELF SYSVIPC IPC_NS NET_NS; do
+          for option in ARM64 COMPAT COMPAT_BINFMT_ELF; do
             grep -Fx "CONFIG_${option}=y" "${kernel_config[0]}"
           done
           images=(bin/targets/zte/zx279133/*"${DEVICE}"-squashfs-sysupgrade.bin)
           test -s "${images[0]}"
-          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES; do
             grep -E "^${pkg}[[:space:]]" bin/targets/zte/zx279133/*.manifest
           done
 
-      - name: Collect and verify Mesh packages
+      - name: Collect native ZWRT Mesh APKs
         if: matrix.device == 'zte_zxslc-sr1010'
         run: |
           mkdir mesh-apks
-          for pkg in zte-mesh luci-app-zte-mesh luci-i18n-zte-mesh-zh-cn; do
+          for pkg in $MESH_PACKAGES; do
             archive=$(find bin -type f -name "${pkg}-[0-9]*.apk" -print -quit)
             test -s "$archive" || { echo "Missing $pkg APK" >&2; exit 1; }
             cp -v "$archive" mesh-apks/
           done
-          root=$(mktemp -d)
-          staging_dir/host/bin/apk --allow-untrusted extract --destination "$root" mesh-apks/zte-mesh-[0-9]*.apk
-          arch_dir="$root/usr/libexec/zte-mesh/arch"
-          for launcher in ns-run mesh-search; do
-            file "$arch_dir/aarch64/$launcher" | grep -E 'ELF 64-bit.*aarch64'
-            file "$arch_dir/armv7/$launcher" | grep -E 'ELF 32-bit.*ARM'
-          done
-          file "$root/usr/lib/zte-mesh/root/bin/multiapd" | grep -E 'ELF 32-bit.*ARM'
-          test ! -e "$arch_dir/x86_64"
-          du -h mesh-apks/*
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
@@ -156,15 +138,6 @@ jobs:
           path: downloaded
           merge-multiple: true
 
-      - name: Collect release files
-        run: |
-          mkdir -p release
-          find downloaded -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.apk' \) \
-            -exec cp -f {} release/ \;
-          find release -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
-          test -n "$(find release -maxdepth 1 -type f -name '*.bin' -print -quit)"
-          test -n "$(find release -maxdepth 1 -type f -name '*.apk' -print -quit)"
-
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,17 +149,16 @@ jobs:
           - ZTE ZXSLC SR1010: zte_zxslc-sr1010
           - STAR SG350H: star_sg350h
 
-          ## Built packages
-          - Both firmware images include IPTV, ZTE Mesh, the Mesh LuCI app and its Chinese translation.
-          - The attached Mesh APKs are also available separately. No extra installation is needed on these images.
-          - The kernel runs the ARM32 Mesh daemon natively. Launchers are included for AArch64 and ARMv7.
+          ## Built-in packages
+          - Both firmware images include IPTV and native ZWRT Mesh (zte-meshd and luci-app-zte-mesh).
+          - The two Mesh APKs are also attached separately. ARM32 kernel compatibility is enabled.
 
           ## Sources
-          - ZWRT branch: next
-          - Mesh source: https://github.com/cnleen9/luci-app-zte-mesh/tree/ebadf7f18dd547522ea7a3e53010f261a8730e26
+          - ZWRT branch: ${GITHUB_REF_NAME}
+          - Mesh: https://github.com/fxfall/ZWRT/tree/next/package/zte
           - Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
-          gh release create "$TAG" release/* \
+          gh release create "$TAG" downloaded/*.bin downloaded/*.itb downloaded/*.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "ZWRT Next ${DAY} · SR1010 / SG350H · IPTV / Mesh" \
