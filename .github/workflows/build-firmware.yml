@@ -2,6 +2,14 @@ name: Build ZWRT Firmware and ZTE Mesh
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - next
+      - master
+  pull_request:
+    branches:
+      - next
+      - master  
 
 permissions:
   contents: read
