@@ -1,4 +1,4 @@
-name: Build ZWRT Firmware and ZTE Mesh
+name: Build ZWRT Firmware and ZMesh
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
   pull_request:
     branches:
       - next
-      - master  
+      - master
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
           - star_sg350h
     env:
       DEVICE: ${{ matrix.device }}
-      MESH_PACKAGES: zte-meshd luci-app-zte-mesh
+      MESH_PACKAGES: zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh luci-i18n-zmesh-zh-cn
     steps:
       - name: Free disk space
         run: |
@@ -40,16 +40,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare native ZWRT Mesh packages
+      - name: Check in-tree ZMesh sources
         run: |
-          # Older fork revisions predate the native Mesh packages. Import the pair together.
-          if [[ ! -f package/zte/zte-meshd/Makefile || ! -f package/zte/luci-app-zte-mesh/Makefile ]]; then
-            git fetch --quiet --no-tags --depth=1 https://github.com/fxfall/ZWRT.git next
-            git restore --source=FETCH_HEAD --worktree -- package/zte/zte-meshd package/zte/luci-app-zte-mesh
-          fi
-          for pkg in $MESH_PACKAGES; do
-            test -f "package/zte/$pkg/Makefile"
-          done
+          test -f package/fxfall/zmesh/zmesh/Makefile
+          test -f package/fxfall/zmesh/luci-app-zmesh/Makefile
 
       - name: Install build dependencies
         run: |
@@ -78,8 +72,9 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_luci-i18n-zte-iptv-zh-cn=y
-          CONFIG_PACKAGE_zte-meshd=y
-          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_zmeshd=y
+          CONFIG_PACKAGE_luci-app-zmesh=y
+          CONFIG_PACKAGE_luci-i18n-zmesh-zh-cn=y
           EOF
           make defconfig
           grep -Fx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
@@ -105,7 +100,7 @@ jobs:
             grep -E "^${pkg}[[:space:]]" bin/targets/zte/zx279133/*.manifest
           done
 
-      - name: Collect native ZWRT Mesh APKs
+      - name: Collect ZMesh APKs
         if: matrix.device == 'zte_zxslc-sr1010'
         run: |
           mkdir mesh-apks
@@ -124,7 +119,7 @@ jobs:
             bin/targets/zte/zx279133/*.itb
           if-no-files-found: error
 
-      - name: Upload Mesh package artifacts
+      - name: Upload ZMesh package artifacts
         if: matrix.device == 'zte_zxslc-sr1010'
         uses: actions/upload-artifact@v4
         with:
@@ -154,20 +149,20 @@ jobs:
           TAG="zwrt-next-${DAY}-r${GITHUB_RUN_NUMBER}"
           cat > release-notes.md <<EOF
           ## Targets
-          - ZTE ZXSLC SR1010: zte_zxslc-sr1010
+          - ZTE ZXSLC SR1010 (standard dual-slot layout): zte_zxslc-sr1010
           - STAR SG350H: star_sg350h
 
           ## Built-in packages
-          - Both firmware images include IPTV and native ZWRT Mesh (zte-meshd and luci-app-zte-mesh).
-          - The two Mesh APKs are also attached separately. ARM32 kernel compatibility is enabled.
+          - Both images include IPTV and ZMesh with the LuCI interface and Chinese translation.
+          - The ZMesh APKs are also attached separately. ARM32 kernel compatibility is enabled.
 
           ## Sources
           - ZWRT branch: ${GITHUB_REF_NAME}
-          - Mesh: https://github.com/fxfall/ZWRT/tree/next/package/zte
+          - ZMesh: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/package/fxfall/zmesh
           - Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
           gh release create "$TAG" downloaded/*.bin downloaded/*.itb downloaded/*.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "ZWRT Next ${DAY} · SR1010 / SG350H · IPTV / Mesh" \
+            --title "ZWRT Next ${DAY} · SR1010 Dual-Slot / SG350H · IPTV / ZMesh" \
             --notes-file release-notes.md
