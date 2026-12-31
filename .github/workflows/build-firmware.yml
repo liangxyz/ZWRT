@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SR1010_BOOT_REF: zwrt-next-20261231-r32
+
 jobs:
   build:
     name: Build ${{ matrix.device }}
@@ -32,6 +35,7 @@ jobs:
     env:
       DEVICE: ${{ matrix.device }}
       DIAGNOSTIC_PACKAGES: ${{ matrix.diagnostics }}
+      PLATFORM_PACKAGES: kmod-nnp nnp-firmware
       MESH_PACKAGES: zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh luci-i18n-zmesh-zh-cn
     steps:
       - name: Free disk space
@@ -63,6 +67,16 @@ jobs:
             python3-pyelftools python3-setuptools qemu-utils re2c rsync scons squashfs-tools \
             subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd file
 
+      - name: Fetch SR1010 dual-slot packaging files from r32
+        if: matrix.device == 'zte_zxslc-sr1010'
+        run: |
+          base="https://raw.githubusercontent.com/liangxyz/ZWRT/refs/tags/${SR1010_BOOT_REF}/package/firmware/zte/flies"
+          for file in sr1010-uboot.bin sr1010-header.bin; do
+            curl --fail --silent --show-error --location --retry 3 "$base/$file" -o "$RUNNER_TEMP/$file"
+          done
+          echo "SR1010_UBOOT_BIN=$RUNNER_TEMP/sr1010-uboot.bin" >> "$GITHUB_ENV"
+          echo "SR1010_HEADER_BIN=$RUNNER_TEMP/sr1010-header.bin" >> "$GITHUB_ENV"
+
       - name: Update and install ZWRT feeds
         run: |
           ./scripts/feeds update -a
@@ -86,7 +100,7 @@ jobs:
           done
           make defconfig
           grep -Fx "CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y" .config
-          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES $DIAGNOSTIC_PACKAGES; do
+          for pkg in $PLATFORM_PACKAGES luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES $DIAGNOSTIC_PACKAGES; do
             grep -Fx "CONFIG_PACKAGE_${pkg}=y" .config
           done
 
@@ -104,7 +118,7 @@ jobs:
           done
           images=(bin/targets/zte/zx279133/*"${DEVICE}"-squashfs-sysupgrade.bin)
           test -s "${images[0]}"
-          for pkg in luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES $DIAGNOSTIC_PACKAGES; do
+          for pkg in $PLATFORM_PACKAGES luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn $MESH_PACKAGES $DIAGNOSTIC_PACKAGES; do
             grep -E "^${pkg}[[:space:]]" bin/targets/zte/zx279133/*.manifest
           done
 
@@ -167,6 +181,7 @@ jobs:
 
           ## Sources
           - ZWRT branch: ${GITHUB_REF_NAME}
+          - SR1010 dual-slot bootloader and header: https://github.com/liangxyz/ZWRT/tree/${SR1010_BOOT_REF}/package/firmware/zte/flies
           - ZMesh: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/package/fxfall/zmesh
           - Build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
